@@ -78457,6 +78457,15 @@ extern "C" {
 #ifdef unix
 int main(int argc, const char **argv)
 {
+#ifdef __OpenBSD__
+	for (int i = 0; i < argc; i++)
+		if (argv[i][0] == '/')
+			unveil(argv[i], "rwxc");
+
+	pledge("fattr stdio rpath wpath cpath tty", "stdio rpath wpath cpath tty");
+#endif // __OpenBSD__
+
+
     return zpaq_main_internal(argc, argv);
 }
 #else
