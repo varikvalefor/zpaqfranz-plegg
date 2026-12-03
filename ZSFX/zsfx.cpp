@@ -7,57 +7,16 @@ Embedded in zpaqfranz for Windows
 Written by Franco Corbelli
 https://github.com/fcorbelli
 
-
-
-=======================================================
-Those are the Windows 32/64 SFX modules for zpaqfranz  
-
-Released by Franco Corbelli, with MIT License
-
-zsfx.cpp use two files: libzpaq.cpp and libzpaq.h,  
-with compatible licenses (MIT and public domain)  
-
-libzpaq.cpp 
-use libdivsufsort.c for divsufsort 2.00, included within  
-(C) 2003-2008 Yuta Mori, all rights reserved.  
-It is released under the MIT license as described in the comments  
-at the beginning of that section.  
-
-Some of the code for AES is from libtomcrypt 1.17 by Tom St. Denis  
-and is public domain.  
-
-The Salsa20/8 code for Scrypt is by D. Bernstein and is public domain.  
-
-All of the remaining software is provided as-is, with no warranty  
-by Matt Mahoney, who release this software into the public domain.  
-
-libzpaq.h 
-is provided as-is, with no warranty, by  
-Matt Mahoney, who release this software into the public domain     
-This applies worldwide.
-=======================================================
-
-
-
 Lots of improvements to do
 
-Targets
-Windows 64 (g++ 7.3.0)
-g++ -O3 zsfx.cpp libzpaq.cpp -o zsfx -static
-
-(more aggressive) 10.3.0 beware of -flto
-g++ -Os zsfx.cpp libzpaq.cpp -o zsfx -static -fno-rtti -Wl,--gc-sections -fdata-sections -flto
-
-Windows 32 (g++ 7.3.0)
-c:\mingw32\bin\g++ -m32 -O3  zsfx.cpp libzpaq.cpp -o zsfx32 -pthread -static
-
-(more aggressive) 10.3.0 -flto
-c:\mingw32\bin\g++ -m32 -Os  zsfx.cpp libzpaq.cpp -o zsfx32 -pthread -static -fno-rtti  -Wl,--gc-sections -flto
-
-
+To build it (64 and 32 bit), byte by byte identical to the modules inside zpaqfranz:
+build.bat, and read SFX.md (MinGW-W64 7.3.0)
 */
 
-#define ZSFX_VERSION "55.1"
+#define ZSFX_VERSION "66.1"
+/// 66.1: the date of this version, written by hand. Not __DATE__: the modules are built with a fixed date
+/// (SOURCE_DATE_EPOCH, to have them identical), and they said "compiled Jan  1 2025"
+#define ZSFX_DATE "(2026-12-01)"
 #define _FILE_OFFSET_BITS 64  // In Linux make sizeof(off_t) == 8
 #define UNICODE  // For Windows
 #include "libzpaq.h"
@@ -67,6 +26,7 @@ c:\mingw32\bin\g++ -m32 -Os  zsfx.cpp libzpaq.cpp -o zsfx32 -pthread -static -fn
 #include <string>
 #include <vector>
 #include <map>
+#include <stdexcept>
 #include <windows.h>
 #include <io.h>
 #include <conio.h>
@@ -76,6 +36,15 @@ using std::vector;
 using std::map;
 using libzpaq::StringBuffer;
 // Global variables
+
+/// 66.1: the one of libstdc++ writes the name of the exception, and brings here ~50KB to demangle it
+namespace __gnu_cxx
+{
+	void __verbose_terminate_handler()
+	{
+		abort();
+	}
+}
 
 string 	g_franzo_start;
 string 	g_franzo_end;
@@ -126,14 +95,23 @@ inline char *  migliaia(uint64_t n)
 }
 
 // Handle errors in libzpaq and elsewhere
-void libzpaq::error(const char* msg) 
+/// 66.1: thrown, just like zpaq. It was exit(0): for who runs the .exe a damaged archive,
+/// or a wrong password, was OK
+void libzpaq::error(const char* msg)
 {
-	if (strstr(msg, "ut of memory")) 
+	if (strstr(msg, "ut of memory"))
 		throw std::bad_alloc();
-	printf("%s\n",msg);
-	exit(0);
+	throw std::runtime_error(msg);
 }
 using libzpaq::error;
+
+/// 66.1: where nobody can catch it (or the threads are running)
+void fatal(const char* msg)
+{
+	fflush(stdout);
+	fprintf(stderr,"%s\n",msg);
+	exit(2);
+}
 
 typedef DWORD ThreadReturn;
 typedef HANDLE ThreadID;
@@ -141,7 +119,7 @@ void run(ThreadID& tid, ThreadReturn(*f)(void*), void* arg)
 {
 	tid=CreateThread(NULL, 0, (LPTHREAD_START_ROUTINE)f, arg, 0, NULL);
 	if (tid==NULL) 
-		error("CreateThread failed");
+		fatal("CreateThread failed");
 }
 void join(ThreadID& tid) 
 {
@@ -261,8 +239,12 @@ FP fopen(const char* filename, MODE mode) {
   if (mode==RB || mode==RBPLUS) disp=OPEN_EXISTING;
   DWORD share=FILE_SHARE_READ;
   if (mode==RB) share|=FILE_SHARE_WRITE|FILE_SHARE_DELETE;
-  return CreateFile(utow(filename).c_str(), access, share,
+  const FP fp=CreateFile(utow(filename).c_str(), access, share,
                     NULL, disp, FILE_ATTRIBUTE_NORMAL, NULL);
+  /// 66.1: OPEN_ALWAYS keeps what is there. With -force a longer file kept its tail, and
+  /// its old bytes where the new one has zeros (they are not written): damaged, "all OK"
+  if (fp!=FPNULL && mode==WB) SetEndOfFile(fp);
+  return fp;
 }
 
 // Close file
@@ -375,7 +357,7 @@ const bool ads=strstr(filename, ":$DATA")!=0;  // alternate data stream?
 void ioerr(const char* msg) 
 {
   printerr(msg);
-  exit(0);
+  exit(2);
 }
 
 // Create directories as needed. For example if path="/tmp/foo/bar"
@@ -550,7 +532,7 @@ InputArchive::InputArchive(const char* filename, const char* password):
 #endif
 
     char salt[32], key[32];
-    if (fread(salt, 1, 32, fp)!=32) error("cannot read salt");
+    if (fread(salt, 1, 32, fp)!=32) fatal("cannot read salt");
 #if defined(DEBUG)
 	printf("Sale ");
 	for (int i=0;i<32;i++)
@@ -697,14 +679,6 @@ struct VER {
   VER() {memset(this, 0, sizeof(*this));}
 };
 
-// Windows API functions not in Windows XP to be dynamically loaded
-typedef HANDLE (WINAPI* FindFirstStreamW_t)
-                   (LPCWSTR, STREAM_INFO_LEVELS, LPVOID, DWORD);
-FindFirstStreamW_t findFirstStreamW=0;
-typedef BOOL (WINAPI* FindNextStreamW_t)(HANDLE, LPVOID);
-FindNextStreamW_t findNextStreamW=0;
-
-
 /// we want the fullpath too!
 string getmyname()
 {
@@ -720,7 +694,6 @@ class Jidac
 public:
 	int doCommand(int argc,  char** argv);
 	friend ThreadReturn decompressThread(void* arg);
-	friend ThreadReturn testThread(void* arg);
 	friend struct ExtractJob;
 	string archive;           // archive name
 private:
@@ -737,7 +710,6 @@ private:
 	const char* password;     // points to password_string or NULL
 	bool noattributes;        // -noattributes option
 	vector<string> notfiles;  // list of prefixes to exclude
-	string nottype;           // -not =...
 	vector<string> onlyfiles; // list of prefixes to include
 	int summary;              // summary option if > 0, detailed if -1
 	int threads;              // default is number of cores
@@ -769,33 +741,20 @@ private:
  };
 
 
-/// no buffer overflow protection etc etc
+/// 66.1: with no input at all (a redirected stdin) it wrote a byte before its buffer
 
-string getline(string i_default) 
+string getline(string i_default)
 {
-    size_t maxline 	= 255+1;
-    char* line 		= (char*)malloc(maxline); // sfx module, keep it small
-	char* p_line 	= line;
+	string line="";
 	int c;
 
-    if (line==NULL)
-		error("744: allocating memory");
-	
 	if (i_default!="")
 		printf("%s",i_default.c_str());
 
-    while((unsigned)(p_line-line)<maxline) 
-	{
-        c = fgetc(stdin);
-		
-        if(c==EOF)
-            break;
-
-        if((*p_line++ = c)=='\n')
-            break;
-    }
-    *--p_line = '\0';
-    return line;
+	while (((c=fgetc(stdin))!=EOF) && (c!='\n'))
+		if (c!='\r')
+			line+=(char)c;
+	return line;
 }
 
 
@@ -900,8 +859,8 @@ bool check_if_password(string i_filename)
 	if (inFile==NULL) 
 	{
 		int err=GetLastError();
-		printf("\n2057: ERR <%s> kind %d\n",i_filename.c_str(),err); 
-		exit(0);
+		printf("\n2057: ERR <%s> kind %d\n",i_filename.c_str(),err);
+		exit(2);
 	}
     char s[4]={0};
 	if (g_startzpaq)
@@ -916,27 +875,34 @@ bool check_if_password(string i_filename)
 }
 
 
-void explode(string i_string,char i_delimiter,vector<string>& array)
+/// 66.1: between double quotes the spaces stay (-to "c:/my folder"): Windows has no " in the names.
+/// More spaces are one
+void explode(const string& i_string,vector<string>& array)
 {
-	///printf("1\n");
-//	printf("Delimiter %c\n",i_delimiter);
-//	printf("2\n");
-	//printf("String %s\n",i_string.c_str());
-	unsigned int i=0;
-	while(i<i_string.size())
+	string	temp="";
+	bool	quoted=false;
+	bool	something=false;	// "" is something, but empty
+	for (size_t i=0;i<i_string.size();i++)
 	{
-		string temp="";
-///		printf("entro %02d %c %d\n",i,i_string[i],(int)(i_string[i]!=i_delimiter));
-		while ((i_string[i]!=i_delimiter) && (i<i_string.size()))
-        {
-			temp+=i_string[i];
-			i++;
+		const char c=i_string[i];
+		if ((c==' ') && (!quoted))
+		{
+			if (something)
+				array.push_back(temp);
+			temp="";
+			something=false;
 		}
+		else
+		{
+			something=true;
+			if (c=='"')
+				quoted=!quoted;
+			else
+				temp+=c;
+		}
+	}
+	if (something)
 		array.push_back(temp);
-		i++;
-		if (i>=i_string.size())
-			break;
-    }
 }
 void Jidac::getpasswordifempty()
 {
@@ -998,9 +964,9 @@ int Jidac::doCommand(int argc,  char** argv)
 		
 	
 #if defined(_WIN64)
-	printf("zsfx(franz) v" ZSFX_VERSION " by Franco Corbelli - compiled " __DATE__ "\n");
+	printf("zsfx(franz) v" ZSFX_VERSION " by Franco Corbelli - " ZSFX_DATE "\n");
 #else
-	printf("zsfx32(franz) v" ZSFX_VERSION " by Franco Corbelli - compiled " __DATE__ "\n");
+	printf("zsfx32(franz) v" ZSFX_VERSION " by Franco Corbelli - " ZSFX_DATE "\n");
 #endif
 
 	
@@ -1009,8 +975,11 @@ int Jidac::doCommand(int argc,  char** argv)
 	bool 	autoextract=(archive!="");
 	bool	flagbuilder=(myname=="zsfx.exe")||(myname=="zsfx32.exe");
 
-	libzpaq::Array<char*> argp(100);
-		
+	/// 66.1: out here, as long as argv. It was in the block below: argv had the strings of something
+	/// already destroyed ("invalid name", with random chars, and nothing extracted)
+	vector<string>	array_command;
+	vector<char*>	argp;
+
 	if (!autoextract)
 	if (!flagbuilder)
 	{
@@ -1021,7 +990,7 @@ int Jidac::doCommand(int argc,  char** argv)
 		if (g_startzpaq==0)
 		{
 			printf("860:Something is WRONG\n");
-			exit(0);
+			exit(2);
 		}
 /*		
 		printf("ARGC prima vale %d\n",argc);
@@ -1030,9 +999,9 @@ int Jidac::doCommand(int argc,  char** argv)
 			printf("XXXXX %d %s\n",i,argv[i]);
 		}
 		*/
-		vector<string> array_command;
-		explode(comandi,' ',array_command);
+		explode(comandi,array_command);
 		argc=array_command.size();
+		argp.resize(argc+1,(char*)NULL);
 		
 #if defined(DEBUG)
 		for (unsigned int i=0;i<array_command.size();i++)
@@ -1073,7 +1042,9 @@ int Jidac::doCommand(int argc,  char** argv)
 	if (flagbuilder)
 		for (int i=1; i<argc; i++) 
 		{
-			thecommands+=argv[i];
+			/// 66.1: see explode()
+			const string quote=((argv[i][0]==0) || strchr(argv[i],' ')) ? "\"" : "";
+			thecommands+=quote+argv[i]+quote;
 			if (i<argc-1)
 				thecommands+=" ";
 		}	
@@ -1120,7 +1091,6 @@ int Jidac::doCommand(int argc,  char** argv)
 			if (i<argc-1) // I am not the last parameter
 				if (argv[i+1][0]!='-') // -key  -whirlpool
 				{
-					printf("La decodifico\n");
 					libzpaq::SHA256 sha256;
 					for (const char* p=argv[++i]; *p; ++p)
 						sha256.put(*p);
@@ -1145,8 +1115,7 @@ int Jidac::doCommand(int argc,  char** argv)
     else if (opt=="-noattributes") noattributes=true;
     else if (opt=="-not") {  // read notfiles
       while (++i<argc && argv[i][0]!='-') {
-        if (argv[i][0]=='=') nottype=argv[i];
-        else notfiles.push_back(argv[i]);
+        if (argv[i][0]!='=') notfiles.push_back(argv[i]);
       }
       --i;
     }
@@ -1235,30 +1204,32 @@ int Jidac::doCommand(int argc,  char** argv)
   if (now==-1 || date<19000000000000LL || date>30000000000000LL)
     error("date is incorrect, use -until YYYY-MM-DD HH:MM:SS to set");
 
-  // Adjust negative version
-  if (version<0) {
-    Jidac jidac(*this);
-    jidac.version=DEFAULT_VERSION;
-    jidac.read_archive(archive.c_str());
-    version+=jidac.ver.size()-1;
-    printf("Version %1.0f\n", version+.0);
-  }
-
-
   // Execute command
-	else 
-	if (autoextract)
+	if (autoextract || (g_startzpaq>0))
 	{
 		command='x';
+		if (!autoextract)
+			archive=myname;	/// Houston, the magic is into startzpaq
 		getpasswordifempty();
-		return extract();
-	
-	}
-	if (g_startzpaq>0)
-	{
-		/// Houston, the magic is into startzpaq
-		archive=myname;
-		getpasswordifempty();
+
+		/// 66.1: -until -1. Here, with the archive (it was without a name) and the password.
+		/// And not with a copy of everything
+		if (version<0)
+		{
+			const int64_t wanted=version;
+			version=DEFAULT_VERSION;
+			read_archive(archive.c_str());
+			version=wanted+int64_t(ver.size())-1;
+			if (version<1)
+				error("-until: there are not so many versions");
+			printf("Version %1.0f\n", version+.0);
+			dt.clear();
+			block.clear();
+			ht.clear();
+			ht.resize(1);
+			ver.clear();
+			ver.resize(1);
+		}
 		return extract();
 	}
 	else
@@ -1267,7 +1238,8 @@ int Jidac::doCommand(int argc,  char** argv)
 		string rimpiazza="dummy.zpaq";
 		myreplace(thecommands,archive,rimpiazza);
 		rimpiazza="dummy.exe";
-		myreplace(thecommands,myoutput,rimpiazza);
+		if (myoutput!="")	/// 66.1: "" is found at the very beginning: the .exe did not work
+			myreplace(thecommands,myoutput,rimpiazza);
 		return sfx(thecommands);
 	}
 	else 
@@ -1628,13 +1600,6 @@ endblock:;
 
 
 
-//////////////////////////////// add //////////////////////////////////
-
-// Append n bytes of x to sb in LSB order
-inline void puti(libzpaq::StringBuffer& sb, uint64_t x, int n) {
-  for (; n>0; --n) sb.put(x&255), x>>=8;
-}
-
 void print_progress(int64_t ts, int64_t td) 
 {
   if (td>ts) td=ts;
@@ -1713,11 +1678,12 @@ struct ExtractJob {         // list of jobs
   Jidac& jd;                // what to extract
   FP outf;                  // currently open output file
   DTMap::iterator lastdt;   // currently open output file name
+  int writeerrors;          // 66.1: writes that failed
   double maxMemory;         // largest memory used by any block (test mode)
   int64_t total_size;       // bytes to extract
   int64_t total_done;       // bytes extracted so far
   ExtractJob(Jidac& j): job(0), jd(j), outf(FPNULL), lastdt(j.dt.end()),
-      maxMemory(0), total_size(0), total_done(0) {
+      writeerrors(0), maxMemory(0), total_size(0), total_done(0) {
     init_mutex(mutex);
     init_mutex(write_mutex);
   }
@@ -1926,7 +1892,7 @@ ThreadReturn decompressThread(void* arg) {
         for (unsigned k=b.start; k<ptr[j]; ++k) {
           assert(k>0);
           assert(k<job.jd.ht.size());
-          if (job.jd.ht[k].usize<0) error("streaming fragment in file");
+          if (job.jd.ht[k].usize<0) fatal("streaming fragment in file");
           assert(job.jd.ht[k].usize>=0);
           q+=job.jd.ht[k].usize;
         }
@@ -1956,7 +1922,9 @@ ThreadReturn decompressThread(void* arg) {
         while (nz<q+usize && out.c_str()[nz]==0) ++nz;
         if ((nz<q+usize || j+1==ptr.size())) {
           fseeko(job.outf, offset, SEEK_SET);
-          fwrite(out.c_str()+q, 1, usize, job.outf);
+          if (fwrite(out.c_str()+q, 1, usize, job.outf)!=usize) /// 66.1
+            if (++job.writeerrors==1)
+              printerr(job.jd.rename(p->first).c_str());
         }
         offset+=usize;
         lock(job.mutex);
@@ -1996,12 +1964,15 @@ ThreadReturn decompressThread(void* arg) {
 // Streaming output destination
 struct OutputFile: public libzpaq::Writer {
   FP f;
+  int errors;  // 66.1: writes that failed
   void put(int c) {
     char ch=c;
-    if (f!=FPNULL) fwrite(&ch, 1, 1, f);
+    write(&ch, 1);
   }
-  void write(const char* buf, int n) {if (f!=FPNULL) fwrite(buf, 1, n, f);}
-  OutputFile(FP out=FPNULL): f(out) {}
+  void write(const char* buf, int n) {
+    if (f!=FPNULL && fwrite(buf, 1, n, f)!=size_t(n)) ++errors;
+  }
+  OutputFile(FP out=FPNULL): f(out), errors(0) {}
 };
 
 // Extract files from archive. If force is true then overwrite
@@ -2027,7 +1998,8 @@ int Jidac::extract()
 	
 	
   // Read archive
-  const int64_t sz=read_archive(archive.c_str());
+  int indexerrors=0;	/// 66.1: blocks of the index that were skipped: there are files that nobody knows
+  const int64_t sz=read_archive(archive.c_str(), &indexerrors);
   if (sz<1) error("archive not found");
 
   // test blocks
@@ -2207,6 +2179,11 @@ int Jidac::extract()
             OutputFile o(outf);
             d.setOutput(&o);
             d.decompress();
+            if (o.errors>0) {  // 66.1
+              lock(job.mutex);
+              job.writeerrors+=o.errors;
+              release(job.mutex);
+            }
 
             // Verify checksum
             char sha1result[21];
@@ -2277,7 +2254,12 @@ int Jidac::extract()
         extracted-errors, extracted, errors, job.maxMemory/1000000,
         int(tid.size()));
   }
-  return errors>0;
+  if (job.writeerrors>0)
+    fprintf(stderr, "%d writes failed (disk full?): the files are NOT good\n", job.writeerrors);
+  if (indexerrors>0)
+    fprintf(stderr, "%d damaged blocks in the index: some files can be missing\n", indexerrors);
+  /// 66.1: 2 is an error, for zpaqfranz too. It was 1, a warning (and the writes were not looked at)
+  return (errors>0 || job.writeerrors>0 || indexerrors>0) ? 2 : 0;
 }
 
 
@@ -2435,7 +2417,7 @@ string Jidac::findcommand(int64_t& o_offset)
 	if (buffer==NULL)
 	{
 		printf("2281: cannot allocate memory\n");
-		exit(0);
+		exit(2);
 	}
 		
 	string comando	="";
@@ -2446,13 +2428,13 @@ string Jidac::findcommand(int64_t& o_offset)
 		if (readSize==blockSize)
 		{
 			printf("2290: SFX module seems huge!\n");
-			exit(0);
+			exit(2);
 		}
 	
 	if (readSize<=0)
 	{
 		printf("2296: very strange readsize\n");
-		exit(0);
+		exit(2);
 	}
 	
 	unsigned char* startblock=memmem(buffer,readSize,g_franzo_start.c_str(),g_franzo_start.size());
@@ -2473,13 +2455,13 @@ string Jidac::findcommand(int64_t& o_offset)
 		else
 		{
 			printf("2316: cannot find endblock\n");
-			exit(0);
+			exit(2);
 		}
 	}
 	else
 	{
 		printf("\n2317: Maybe this is a renamed %s.exe executable without any .zpaq data?\n",exename.c_str());
-		exit(0);
+		exit(2);
 	}
 	
 	fclose(inFile);
@@ -2531,7 +2513,7 @@ int Jidac::sfx(string i_thecommands)
 	if (fileexists(outfile))
 	{
 		printf("2334: output file exists, abort %s\n",outfile.c_str());
-		exit(0);
+		exit(2);
 	}
 	printf("Working on    : %s\n",outfile.c_str());
 

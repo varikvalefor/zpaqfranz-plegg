@@ -667,6 +667,7 @@ void stretchKey(char* out, const char* in, const char* salt) {
   scrypt(in, 32, salt, 32, 1<<14, 8, 1, out, 32);
 }
 
+#ifdef LIBZPAQ_COMPRESS // zsfx 66.1: only to compress, never in the SFX module (smaller)
 //////////////////////////// random //////////////////////////
 
 // Put n cryptographic random bytes in buf[0..n-1].
@@ -695,6 +696,8 @@ void random(char* buf, int n) {
   if (n>=1 && (buf[0]=='z' || buf[0]=='7'))
     buf[0]^=0x80;
 }
+
+#endif // LIBZPAQ_COMPRESS
 
 //////////////////////////// Component ///////////////////////
 
@@ -2380,6 +2383,7 @@ void decompress(Reader* in, Writer* out) {
   }
 }
 
+#ifdef LIBZPAQ_COMPRESS // zsfx 66.1: only to compress, never in the SFX module (smaller)
 /////////////////////////// Encoder ///////////////////////////
 
 //////////////////////////// Compiler /////////////////////////
@@ -2705,6 +2709,8 @@ Compiler::Compiler(const char* in_, int* args_, ZPAQL& hz_, ZPAQL& pz_,
     syntaxError("expected END or POST 0 END or PCOMP cmd ; ... END");
 }
 
+
+#endif // LIBZPAQ_COMPRESS
 
 //////////////////////// ZPAQL::assemble() ////////////////////
 
@@ -4331,6 +4337,7 @@ void ZPAQL::run(U32 input) {
 #endif
 }
 
+#ifdef LIBZPAQ_COMPRESS // zsfx 66.1: only to compress, never in the SFX module (smaller)
 ////////////////////////// divsufsort ///////////////////////////////
 
 /*
@@ -6548,5 +6555,7 @@ void LZBuffer::write_match(unsigned len, unsigned off) {
     }
   }
 }
+
+#endif // LIBZPAQ_COMPRESS
 
 }  // end namespace libzpaq
